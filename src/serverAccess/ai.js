@@ -1,9 +1,10 @@
 // DeepSeek-backed natural-language parser for /access. Turns a staffer's plain
 // message ("I need an invite to the Treasury for a few days", "I need an
 // extension", "what am I in?") into a structured intent the command executes.
+import { deepseekModel } from '../../../aspire-shared/aiModels.js';
 const API_KEY = process.env.DEEPSEEK_API_KEY;
 const BASE_URL = process.env.DEEPSEEK_BASE_URL || 'https://api.deepseek.com';
-const MODEL = process.env.DEEPSEEK_MODEL || 'deepseek-chat';
+const MODEL = deepseekModel();
 
 async function chat(system, user, max_tokens = 400) {
     if (!API_KEY) throw new Error('DEEPSEEK_API_KEY not configured');
