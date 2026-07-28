@@ -12,6 +12,7 @@
 import {
   EmbedBuilder, ButtonBuilder, ButtonStyle, ActionRowBuilder,
   ModalBuilder, TextInputBuilder, TextInputStyle, ChannelType,
+  PermissionFlagsBits, PermissionsBitField,
 } from 'discord.js';
 import { E } from '../lib/emoji.js';
 import { BRAND } from '../utils/brand.js';
@@ -247,10 +248,68 @@ export async function resolveLoaChannel(client) {
   return null;
 }
 
+// ── channel permissions ──────────────────────────────────────────────────────
+// #loa must be VISIBLE to staff or the whole system silently dies: members can't
+// reach the Request panel and the FSA reviewers can't see the Approve/Decline
+// buttons (which is exactly what happened when the channel was created with a
+// bare @everyone view-deny and no allows). Overwrites we maintain:
+//   @everyone            — hidden (unverified members don't see staff leave)
+//   Network Staff        — view + history + slash commands, but NOT send: the
+//                          channel stays panel + requests only
+//   FSA team + Head/Senior Administrator — view + send, so the reviewers who
+//                          approve/decline (isFSA) can always see and discuss
+const STAFF_ROLE_NAME = 'USGRP | Network Staff';
+const REVIEWER_ROLE_NAMES = [
+  'USGRP | Federal Server Administration',
+  'FSA | Head Administrator',
+  'FSA | Senior Administrator',
+];
+
+function desiredOverwrites(guild) {
+  const { ViewChannel, SendMessages, ReadMessageHistory, UseApplicationCommands, AddReactions } = PermissionFlagsBits;
+  const rows = [{ id: guild.roles.everyone.id, deny: [ViewChannel, SendMessages] }];
+  // The hub has duplicate roles with the staff name — allow every one of them so
+  // it doesn't matter which duplicate a member ended up holding.
+  for (const role of guild.roles.cache.filter(r => r.name === STAFF_ROLE_NAME).values()) {
+    rows.push({ id: role.id, allow: [ViewChannel, ReadMessageHistory, UseApplicationCommands, AddReactions], deny: [SendMessages] });
+  }
+  for (const name of REVIEWER_ROLE_NAMES) {
+    const role = guild.roles.cache.find(r => r.name === name);
+    if (role) rows.push({ id: role.id, allow: [ViewChannel, ReadMessageHistory, UseApplicationCommands, AddReactions, SendMessages] });
+  }
+  return rows;
+}
+
+function overwritesMatch(channel, wanted) {
+  if (channel.permissionOverwrites.cache.size !== wanted.length) return false;
+  return wanted.every(w => {
+    const cur = channel.permissionOverwrites.cache.get(w.id);
+    return cur
+      && cur.allow.bitfield === new PermissionsBitField(w.allow ?? []).bitfield
+      && cur.deny.bitfield === new PermissionsBitField(w.deny ?? []).bitfield;
+  });
+}
+
+// Apply the overwrites above to the LOA channel (idempotent — only writes when
+// something differs). Safe to call every boot.
+export async function ensureChannelPerms(channel) {
+  const guild = channel?.guild;
+  if (!guild || channel.type !== ChannelType.GuildText) return;
+  const me = guild.members.me;
+  if (!me || !channel.permissionsFor(me)?.has(PermissionFlagsBits.ManageRoles)) {
+    console.warn('[LOA] missing Manage Roles in', guild.name, '— cannot set #loa permissions'); return;
+  }
+  const wanted = desiredOverwrites(guild);
+  if (overwritesMatch(channel, wanted)) return;
+  await channel.permissionOverwrites.set(wanted, 'LOA channel — staff can view/request, FSA (incl. Head/Senior Admin) can approve/decline');
+  console.log('[LOA] channel permissions set on', `#${channel.name}`);
+}
+
 // Post the standing info panel into #loa once (idempotent). Safe to call every boot.
 export async function ensurePanel(client) {
   const channel = await resolveLoaChannel(client);
   if (!channel) { console.warn('[LOA] no #loa channel found — panel not posted. Run /loa-panel in the channel you want.'); return; }
+  try { await ensureChannelPerms(channel); } catch (e) { console.warn('[LOA] channel perms:', e.message); }
   const existingId = getBotConfig('loa_panel_msg_id');
   if (existingId) {
     const msg = await channel.messages.fetch(existingId).catch(() => null);
@@ -267,6 +326,7 @@ export async function ensurePanel(client) {
 
 // Force-(re)post the panel to a specific channel (for /loa-panel).
 export async function postPanelTo(channel) {
+  try { await ensureChannelPerms(channel); } catch (e) { console.warn('[LOA] channel perms:', e.message); }
   const msg = await channel.send(buildInfoPanel());
   setBotConfig('loa_panel_msg_id', msg.id);
   setBotConfig('loa_channel_id', channel.id);
