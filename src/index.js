@@ -185,10 +185,39 @@ client.commands = new Collection();
 {
   const _on = client.on.bind(client);
   const gidOf = (x) => x?.guildId || x?.guild?.id || x?.message?.guildId || x?.channel?.guildId || null;
+
+  // The exemption exists to stop AUTOMATIC action in the relaunch shell: no
+  // verification, role syncs, automod, voice tracking or welcome flows. It was
+  // written as a blanket drop of every event, which also silently killed
+  // interactions — a slash command, a button, a modal. Those are not the bot
+  // acting on its own; they are a person deliberately clicking, which is the
+  // opposite of what the guard is protecting against.
+  //
+  // Narrowest possible exception: the register-interest flow only. Everything
+  // else, including every other command, stays blocked in exempt guilds, so the
+  // guard's intent is intact and this is one deliberate hole rather than an
+  // opened door.
+  const ALLOWED_IN_EXEMPT = new Set(['register-interest']);
+  const ALLOWED_CUSTOM_IDS = new Set([
+    coRegisterInterest.BUTTON_ID,
+    coRegisterInterest.MODAL_ID,
+  ]);
+  const isAllowedInteraction = (i) => {
+    try {
+      if (!i) return false;
+      if (typeof i.isChatInputCommand === 'function' && i.isChatInputCommand()) {
+        return ALLOWED_IN_EXEMPT.has(i.commandName);
+      }
+      return !!i.customId && ALLOWED_CUSTOM_IDS.has(i.customId);
+    } catch { return false; }
+  };
+
   client.on = (event, handler) => _on(event, (...args) => {
     try {
       const gid = gidOf(args[0]) || gidOf(args[1]);
-      if (gid && EXEMPT_GUILD_IDS.has(gid)) return;
+      if (gid && EXEMPT_GUILD_IDS.has(gid)) {
+        if (!(event === 'interactionCreate' && isAllowedInteraction(args[0]))) return;
+      }
     } catch { /* the guard must never break real events */ }
     return handler(...args);
   });
