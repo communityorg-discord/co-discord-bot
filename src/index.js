@@ -133,8 +133,6 @@ import * as myKudos from './commands/my-kudos.js';
 import * as links from './commands/links.js';
 import * as breakCmd from './commands/break.js';
 import * as idea from './commands/idea.js';
-import * as registerInterestCmd from './commands/register-interest.js';
-import coRegisterInterest from './services/coRegisterInterest.js';
 import { handleButton as officeButton, enforceJoin as officeEnforceJoin, getOffice as officeGetOffice, getWaitingRoom as officeGetWaitingRoom, handleWaitingRoomJoin as officeHandleWRJoin, handleWaitingRoomLeave as officeHandleWRLeave, handleOfficeLeave as officeHandleOfficeLeave } from './services/officeManager.js';
 
 config();
@@ -186,38 +184,11 @@ client.commands = new Collection();
   const _on = client.on.bind(client);
   const gidOf = (x) => x?.guildId || x?.guild?.id || x?.message?.guildId || x?.channel?.guildId || null;
 
-  // The exemption exists to stop AUTOMATIC action in the relaunch shell: no
-  // verification, role syncs, automod, voice tracking or welcome flows. It was
-  // written as a blanket drop of every event, which also silently killed
-  // interactions — a slash command, a button, a modal. Those are not the bot
-  // acting on its own; they are a person deliberately clicking, which is the
-  // opposite of what the guard is protecting against.
-  //
-  // Narrowest possible exception: the register-interest flow only. Everything
-  // else, including every other command, stays blocked in exempt guilds, so the
-  // guard's intent is intact and this is one deliberate hole rather than an
-  // opened door.
-  const ALLOWED_IN_EXEMPT = new Set(['register-interest']);
-  const ALLOWED_CUSTOM_IDS = new Set([
-    coRegisterInterest.BUTTON_ID,
-    coRegisterInterest.MODAL_ID,
-  ]);
-  const isAllowedInteraction = (i) => {
-    try {
-      if (!i) return false;
-      if (typeof i.isChatInputCommand === 'function' && i.isChatInputCommand()) {
-        return ALLOWED_IN_EXEMPT.has(i.commandName);
-      }
-      return !!i.customId && ALLOWED_CUSTOM_IDS.has(i.customId);
-    } catch { return false; }
-  };
 
   client.on = (event, handler) => _on(event, (...args) => {
     try {
       const gid = gidOf(args[0]) || gidOf(args[1]);
-      if (gid && EXEMPT_GUILD_IDS.has(gid)) {
-        if (!(event === 'interactionCreate' && isAllowedInteraction(args[0]))) return;
-      }
+      if (gid && EXEMPT_GUILD_IDS.has(gid)) return;
     } catch { /* the guard must never break real events */ }
     return handler(...args);
   });
@@ -249,7 +220,7 @@ const welcomeTracker     = new Map(); // discord_id → count this week
 const ATLAS_DISCORD_USER_ID = '1465559216172568812';
 const ATLAS_GATE_NOTICE_COOLDOWN_MS = 5 * 60_000; // 5m per user
 const atlasGateNoticeCooldown = new Map(); // discord_id → last notice ms
-const commands = [dm, dmExempt, purge, scribe, brag, leave, staff, cases, caseLookup, aps, helpdeskCmd, nid, suspend, unsuspend, investigate, terminate, gban, gunban, infractions, user, botInfo, info, unban, verify, unverify, networkVerify, networkTransfer, authorisationOverride, cooldown, massUnban, logspanel, orglogs, privatelogs, createTicketPanel, ticketPanelSend, deleteTicketPanel, ticketOptions, warn, timeout, kick, ban, serverban, help, inbox, assign, acting, remind, onboard, eliminate, lockdown, automodCmd, stats, officeSetup, counting, forceVerify, gnick, record, poll, scheduleDm, serverHealth, syncRoles, accessCmd, whois, leaderboard, myroles, roleInfo, serverinfo, channelInfo, syncAllRoles, findUser, auditLog, botPerms, feedback, embedCmd, whoIsHere, quote, snippet, ping, staffOnline, timezone, randomPick, standup, thanks, kudosLeaderboard, todoCmd, reminders, myKudos, links, breakCmd, idea, panicBotCmd, logsCmd, emergencyCmd, panelCmd, loaCmd, loaPanelCmd, registerInterestCmd];
+const commands = [dm, dmExempt, purge, scribe, brag, leave, staff, cases, caseLookup, aps, helpdeskCmd, nid, suspend, unsuspend, investigate, terminate, gban, gunban, infractions, user, botInfo, info, unban, verify, unverify, networkVerify, networkTransfer, authorisationOverride, cooldown, massUnban, logspanel, orglogs, privatelogs, createTicketPanel, ticketPanelSend, deleteTicketPanel, ticketOptions, warn, timeout, kick, ban, serverban, help, inbox, assign, acting, remind, onboard, eliminate, lockdown, automodCmd, stats, officeSetup, counting, forceVerify, gnick, record, poll, scheduleDm, serverHealth, syncRoles, accessCmd, whois, leaderboard, myroles, roleInfo, serverinfo, channelInfo, syncAllRoles, findUser, auditLog, botPerms, feedback, embedCmd, whoIsHere, quote, snippet, ping, staffOnline, timezone, randomPick, standup, thanks, kudosLeaderboard, todoCmd, reminders, myKudos, links, breakCmd, idea, panicBotCmd, logsCmd, emergencyCmd, panelCmd, loaCmd, loaPanelCmd];
 // The CO Staff Network is suspended, so its CO-specific commands are HIDDEN —
 // the command files are kept, they're just not registered with Discord or routed.
 // Moderation, tickets, office, network-verify and general utility stay live.
@@ -2221,7 +2192,6 @@ client.on('interactionCreate', async interaction => {
 
   if (interaction.isButton()) {
     // CO Utilities hub (/panel) — section buttons that launch commands
-    if (interaction.customId === coRegisterInterest.BUTTON_ID) { try { if (await coRegisterInterest.handleButton(interaction)) return; } catch (e) { console.error('[co-register button]', e.message); } return; }
     if (interaction.customId?.startsWith('copanel:')) { try { if (await coPanel.handleButton(interaction)) return; } catch (e) { console.error('[coPanel button]', e.message); } return; }
     // USGRP network server-access buttons (invite confirm, reason, terminate, extend)
     if (interaction.customId?.startsWith('acc:')) { try { if (await accessEvents.handleButton(interaction)) return; } catch (e) { console.error('[access button]', e.message); } return; }
@@ -2791,7 +2761,6 @@ client.on('interactionCreate', async interaction => {
   // Verify/Unverify modal handlers
   if (interaction.isModalSubmit()) {
     // CO Utilities hub (/panel) — command-launch modals
-    if (interaction.customId === coRegisterInterest.MODAL_ID) { try { if (await coRegisterInterest.handleModal(interaction)) return; } catch (e) { console.error('[co-register modal]', e.message); } return; }
     if (interaction.customId?.startsWith('copanel:')) { try { if (await coPanel.handleModal(interaction)) return; } catch (e) { console.error('[coPanel modal]', e.message); } return; }
     // USGRP network access — menu/reason/terminate modals
     if (interaction.customId?.startsWith('acc:')) { try { if (await accessEvents.handleModal(interaction)) return; } catch (e) { console.error('[access modal]', e.message); } return; }
