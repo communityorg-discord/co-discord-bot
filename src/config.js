@@ -49,6 +49,13 @@ export const CO_ONLY_COMMANDS = [
 
 export const STAFF_HQ_ID = process.env.STAFF_HQ_ID;
 export const NETWORK_SERVER_IDS = (process.env.NETWORK_SERVER_IDS || '').split(',').filter(Boolean);
+// Guilds the bot must NEVER touch with automatic actions: no verification,
+// no role creation or syncs, no automod, no voice tracking, no welcome flows.
+// The CO relaunch server (1531849946817499349) is a hand-managed pre-launch
+// shell and is exempt by default; extend via env EXEMPT_GUILD_IDS.
+export const EXEMPT_GUILD_IDS = new Set(
+  (process.env.EXEMPT_GUILD_IDS || '1531849946817499349').split(',').filter(Boolean)
+);
 export const ALL_SERVER_IDS = [
   ...(STAFF_HQ_ID ? [STAFF_HQ_ID] : []),
   ...NETWORK_SERVER_IDS
@@ -60,8 +67,10 @@ export const ALL_SERVER_IDS = [
 // empty array and does nothing. Fall back to "every guild the bot is
 // currently in" when env config is empty.
 export function getEffectiveAllServerIds(client) {
-  if (ALL_SERVER_IDS.length > 0) return ALL_SERVER_IDS;
-  return client?.guilds?.cache ? [...client.guilds.cache.keys()] : [];
+  const ids = ALL_SERVER_IDS.length > 0
+    ? ALL_SERVER_IDS
+    : (client?.guilds?.cache ? [...client.guilds.cache.keys()] : []);
+  return ids.filter(id => !EXEMPT_GUILD_IDS.has(id));
 }
 
 // Same fallback for code paths that target the Staff HQ guild

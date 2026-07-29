@@ -4,7 +4,7 @@ import multer from 'multer';
 import { Client, GatewayIntentBits, Collection, REST, Routes, StringSelectMenuBuilder, ActionRowBuilder, ButtonBuilder, ButtonStyle, EmbedBuilder, Partials, AuditLogEvent } from 'discord.js';
 import { E } from './lib/emoji.js';
 import { config } from 'dotenv';
-import { COMMAND_LOG_CHANNEL_ID, MESSAGE_DELETE_LOG_CHANNEL_ID, MESSAGE_EDIT_LOG_CHANNEL_ID, FULL_MESSAGE_LOGS_CHANNEL_ID, IS_USGRP, ACTIVE_NETWORK, CO_ONLY_COMMANDS } from './config.js';
+import { COMMAND_LOG_CHANNEL_ID, MESSAGE_DELETE_LOG_CHANNEL_ID, MESSAGE_EDIT_LOG_CHANNEL_ID, FULL_MESSAGE_LOGS_CHANNEL_ID, IS_USGRP, ACTIVE_NETWORK, CO_ONLY_COMMANDS, EXEMPT_GUILD_IDS } from './config.js';
 import { getLogChannel, getGlobalLogChannel, getLogChannelsForEvent, logAtlasBotAction, logMessageEvent, isDmRelay, getActiveUltimatums, getUltimatum, setUltimatumStatus, setUltimatumNextReminder } from './utils/botDb.js';
 import { sendToWatchedUsers, logEvent } from './utils/logger.js';
 import { getUserByDiscordId } from './db.js';
@@ -133,6 +133,8 @@ import * as myKudos from './commands/my-kudos.js';
 import * as links from './commands/links.js';
 import * as breakCmd from './commands/break.js';
 import * as idea from './commands/idea.js';
+import * as registerInterestCmd from './commands/register-interest.js';
+import coRegisterInterest from './services/coRegisterInterest.js';
 import { handleButton as officeButton, enforceJoin as officeEnforceJoin, getOffice as officeGetOffice, getWaitingRoom as officeGetWaitingRoom, handleWaitingRoomJoin as officeHandleWRJoin, handleWaitingRoomLeave as officeHandleWRLeave, handleOfficeLeave as officeHandleOfficeLeave } from './services/officeManager.js';
 
 config();
@@ -175,6 +177,23 @@ const client = new Client({
 
 client.commands = new Collection();
 
+// ── exempt guilds: drop EVERY event that resolves to one ─────────────────────
+// Central wrap over client.on, so every current and future handler inherits
+// it: no verification, automod, role events, voice tracking or welcome flows
+// can ever fire for an exempt guild (the CO relaunch shell). Registered
+// BEFORE any client.on() below, so nothing slips past it.
+{
+  const _on = client.on.bind(client);
+  const gidOf = (x) => x?.guildId || x?.guild?.id || x?.message?.guildId || x?.channel?.guildId || null;
+  client.on = (event, handler) => _on(event, (...args) => {
+    try {
+      const gid = gidOf(args[0]) || gidOf(args[1]);
+      if (gid && EXEMPT_GUILD_IDS.has(gid)) return;
+    } catch { /* the guard must never break real events */ }
+    return handler(...args);
+  });
+}
+
 // Defence-in-depth watchers (incident 2026-05-03)
 // Hayden watcher DISABLED 2026-07-01 — reconciled; no longer auto-removes him.
 setupDestructionWatcher(client);                          // event-driven, not a cron — kept
@@ -201,7 +220,7 @@ const welcomeTracker     = new Map(); // discord_id → count this week
 const ATLAS_DISCORD_USER_ID = '1465559216172568812';
 const ATLAS_GATE_NOTICE_COOLDOWN_MS = 5 * 60_000; // 5m per user
 const atlasGateNoticeCooldown = new Map(); // discord_id → last notice ms
-const commands = [dm, dmExempt, purge, scribe, brag, leave, staff, cases, caseLookup, aps, helpdeskCmd, nid, suspend, unsuspend, investigate, terminate, gban, gunban, infractions, user, botInfo, info, unban, verify, unverify, networkVerify, networkTransfer, authorisationOverride, cooldown, massUnban, logspanel, orglogs, privatelogs, createTicketPanel, ticketPanelSend, deleteTicketPanel, ticketOptions, warn, timeout, kick, ban, serverban, help, inbox, assign, acting, remind, onboard, eliminate, lockdown, automodCmd, stats, officeSetup, counting, forceVerify, gnick, record, poll, scheduleDm, serverHealth, syncRoles, accessCmd, whois, leaderboard, myroles, roleInfo, serverinfo, channelInfo, syncAllRoles, findUser, auditLog, botPerms, feedback, embedCmd, whoIsHere, quote, snippet, ping, staffOnline, timezone, randomPick, standup, thanks, kudosLeaderboard, todoCmd, reminders, myKudos, links, breakCmd, idea, panicBotCmd, logsCmd, emergencyCmd, panelCmd, loaCmd, loaPanelCmd];
+const commands = [dm, dmExempt, purge, scribe, brag, leave, staff, cases, caseLookup, aps, helpdeskCmd, nid, suspend, unsuspend, investigate, terminate, gban, gunban, infractions, user, botInfo, info, unban, verify, unverify, networkVerify, networkTransfer, authorisationOverride, cooldown, massUnban, logspanel, orglogs, privatelogs, createTicketPanel, ticketPanelSend, deleteTicketPanel, ticketOptions, warn, timeout, kick, ban, serverban, help, inbox, assign, acting, remind, onboard, eliminate, lockdown, automodCmd, stats, officeSetup, counting, forceVerify, gnick, record, poll, scheduleDm, serverHealth, syncRoles, accessCmd, whois, leaderboard, myroles, roleInfo, serverinfo, channelInfo, syncAllRoles, findUser, auditLog, botPerms, feedback, embedCmd, whoIsHere, quote, snippet, ping, staffOnline, timezone, randomPick, standup, thanks, kudosLeaderboard, todoCmd, reminders, myKudos, links, breakCmd, idea, panicBotCmd, logsCmd, emergencyCmd, panelCmd, loaCmd, loaPanelCmd, registerInterestCmd];
 // The CO Staff Network is suspended, so its CO-specific commands are HIDDEN —
 // the command files are kept, they're just not registered with Discord or routed.
 // Moderation, tickets, office, network-verify and general utility stay live.
@@ -1993,13 +2012,13 @@ client.once('clientReady', async () => {
   console.log('[Health Monitor] Started — checking portal every 5 minutes');
 });
 
-const COMMAND_CHANNEL_ID = '1487636502593798255';
+const COMMAND_CHANNEL_ID = '1516269549647827055';
 const COMMAND_CHANNEL_GUILD = '1357119461957570570';
 const COMMAND_SUPERUSERS = ['723199054514749450', '415922272956710912', '1355367209249148928', '878775920180228127'];
 const VERIFICATION_CHANNEL_ID = '1487631939103100969';
 // Per-guild bot-commands channel: slash commands are only allowed in these.
 const COMMAND_CHANNELS = {
-  '1357119461957570570': '1487636502593798255', // CO Staff HQ → #bot-commands
+  '1357119461957570570': '1516269549647827055', // CO Staff HQ → #bot-commands
   '1458621643537514590': '1508702297318887424', // USGRP main  → #bot-commands
 };
 const NETADMIN_ROLE_ID = '1528556428594511945'; // USGRP Network Administration — exempt
@@ -2173,6 +2192,7 @@ client.on('interactionCreate', async interaction => {
 
   if (interaction.isButton()) {
     // CO Utilities hub (/panel) — section buttons that launch commands
+    if (interaction.customId === coRegisterInterest.BUTTON_ID) { try { if (await coRegisterInterest.handleButton(interaction)) return; } catch (e) { console.error('[co-register button]', e.message); } return; }
     if (interaction.customId?.startsWith('copanel:')) { try { if (await coPanel.handleButton(interaction)) return; } catch (e) { console.error('[coPanel button]', e.message); } return; }
     // USGRP network server-access buttons (invite confirm, reason, terminate, extend)
     if (interaction.customId?.startsWith('acc:')) { try { if (await accessEvents.handleButton(interaction)) return; } catch (e) { console.error('[access button]', e.message); } return; }
@@ -2742,6 +2762,7 @@ client.on('interactionCreate', async interaction => {
   // Verify/Unverify modal handlers
   if (interaction.isModalSubmit()) {
     // CO Utilities hub (/panel) — command-launch modals
+    if (interaction.customId === coRegisterInterest.MODAL_ID) { try { if (await coRegisterInterest.handleModal(interaction)) return; } catch (e) { console.error('[co-register modal]', e.message); } return; }
     if (interaction.customId?.startsWith('copanel:')) { try { if (await coPanel.handleModal(interaction)) return; } catch (e) { console.error('[coPanel modal]', e.message); } return; }
     // USGRP network access — menu/reason/terminate modals
     if (interaction.customId?.startsWith('acc:')) { try { if (await accessEvents.handleModal(interaction)) return; } catch (e) { console.error('[access modal]', e.message); } return; }
