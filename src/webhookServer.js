@@ -180,6 +180,27 @@ export function startWebhookServer(client, commands, getBragWeekKey) {
   const USGRP_LOG_RELAY_GUILD_IDS = (process.env.USGRP_LOG_RELAY_GUILD_IDS
     || '1485423682980675729,1472830470562775195')
     .split(',').map(s => s.trim()).filter(Boolean);
+  // Replay a DM from the network audit log (ops.dm_log), for the ops portal's DM
+  // log page. Same contract as aspire-bot and gov-bot so the portal can route a
+  // resend to whichever bot sent the original without special-casing.
+  //
+  // Auth is this server's own x-bot-secret rather than the ASPIRE_INTERNAL_TOKEN
+  // the other bots use: CLAUDE.md is explicit that inbound to this bot stays
+  // BOT_WEBHOOK_SECRET-only, and a second key here is a second thing to rotate.
+  webhookApp.post('/internal/dm-resend', async (req, res) => {
+    if (!verifyBotSecret(req, res)) return;
+    const row = req.body?.row;
+    if (!row?.recipient_id) return res.status(400).json({ error: 'row_required' });
+    try {
+      const { resendDm } = await import('../../aspire-shared/dmLog.js');
+      const r = await resendDm(client, row, { resentBy: req.body?.resent_by, to: req.body?.to });
+      return res.json({ ok: true, ...r });
+    } catch (e) {
+      // A closed DM is the normal outcome here, not a server fault.
+      return res.json({ ok: false, error: String(e?.message || 'resend_failed') });
+    }
+  });
+
   webhookApp.post('/usgrp-log', async (req, res) => {
     if (!verifyBotSecret(req, res)) return;
     const { channel_id, embed } = req.body || {};
@@ -2380,7 +2401,7 @@ export function startWebhookServer(client, commands, getBragWeekKey) {
   // POST /webhook/appeal-verify — public /appeal flow
   // Body: { discord_id, code }. Header: x-bot-secret.
   // Confirms guild membership of International Court, then DMs the code.
-  const INTL_COURT_GUILD = '1366218589367042048';
+  const INTL_COURT_GUILD = '1485424535405723729';
   webhookApp.post('/webhook/appeal-verify', async (req, res) => {
     if (!verifyBotSecret(req, res)) return;
     const { discord_id, code } = req.body || {};

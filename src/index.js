@@ -1,7 +1,7 @@
 import './forceDmEmbed.js'; // org rule: every DM this bot sends must be an embed — patch first
 import express from 'express';
 import multer from 'multer';
-import { Client, GatewayIntentBits, Collection, REST, Routes, StringSelectMenuBuilder, ActionRowBuilder, ButtonBuilder, ButtonStyle, EmbedBuilder, Partials, AuditLogEvent } from 'discord.js';
+import { Client, GatewayIntentBits, Collection, REST, Routes, StringSelectMenuBuilder, ActionRowBuilder, ButtonBuilder, ButtonStyle, EmbedBuilder, Partials, AuditLogEvent, DMChannel } from 'discord.js';
 import { E } from './lib/emoji.js';
 import { config } from 'dotenv';
 import { COMMAND_LOG_CHANNEL_ID, MESSAGE_DELETE_LOG_CHANNEL_ID, MESSAGE_EDIT_LOG_CHANNEL_ID, FULL_MESSAGE_LOGS_CHANNEL_ID, IS_USGRP, ACTIVE_NETWORK, CO_ONLY_COMMANDS, EXEMPT_GUILD_IDS } from './config.js';
@@ -314,6 +314,19 @@ async function setupEmailNotificationChannels(client) {
   } catch (e) {
     console.error('[Email Channels] Setup error:', e.message);
   }
+}
+
+// Record every DM this bot sends into the network-wide audit log. Installed
+// AFTER forceDmEmbed (imported at the top) so this is the outer wrapper and the
+// log holds the payload as the calling code wrote it. One hook covers all ~97
+// DM sites here; see aspire-shared/dmLog.js for why it patches DMChannel.
+try {
+  const { installDmLogging } = await import('../../aspire-shared/dmLog.js');
+  const { query: dmQuery, dmLogAvailable } = await import('./utils/dmLogDb.js');
+  if (dmLogAvailable()) installDmLogging({ bot: 'co-discord-bot', query: dmQuery, DMChannel });
+} catch (e) {
+  // A missing audit log must never stop the bot booting.
+  console.warn('[dm-log] not installed:', e.message);
 }
 
 client.once('clientReady', async () => {
