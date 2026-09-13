@@ -15,7 +15,19 @@ import { readFileSync } from 'node:fs';
 import crypto from 'node:crypto';
 
 const HAYDEN_ID = '1013486189891817563';
-const RELAY_INBOUND = process.env.WINBOX_RELAY_INBOUND_URL || 'http://127.0.0.1:7692/relay/winbox/inbound';
+const RELAY_BASE = process.env.WINBOX_RELAY_BASE_URL || 'http://127.0.0.1:7692';
+const RELAY_INBOUND = `${RELAY_BASE}/relay/winbox/inbound`;
+
+// Only the kinds the relay accepts, mapped to the exact Content-Type it checks
+// the bytes against. Anything else (videos, docx, html, …) is counted skipped.
+const TYPE_BY_EXT = {
+  png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif',
+  webp: 'image/webp', bmp: 'image/bmp', pdf: 'application/pdf',
+  txt: 'text/plain', log: 'text/plain', md: 'text/markdown', markdown: 'text/markdown',
+  csv: 'text/csv', json: 'application/json',
+};
+const MAX_FILES = 6;
+const MAX_BYTES = 12 * 1024 * 1024;
 
 // CO_INTEGRATION_KEY is the shared estate key. Read it from the central store
 // rather than duplicating it into this bot's .env, where a copy would drift.
@@ -51,15 +63,32 @@ export function setupWinboxRelay(client) {
       if (message.author?.bot) return;
       if (message.guildId != null) return;            // DMs only
       if (message.author?.id !== HAYDEN_ID) return;   // bound to Hayden, nobody else
+
+      // Classify attachments: the first MAX_FILES supported, in-cap files will be
+      // uploaded; everything else (videos, unsupported kinds, over-cap, past the
+      // sixth) is counted skipped so the relay can say so.
+      const atts = [...(message.attachments?.values?.() || [])];
+      const willUpload = [];
+      let skipped = 0;
+      for (const a of atts) {
+        const ext = String(a.name || '').split('.').pop()?.toLowerCase() || '';
+        const ct = TYPE_BY_EXT[ext];
+        if (ct && a.size <= MAX_BYTES && willUpload.length < MAX_FILES) willUpload.push({ a, ct });
+        else skipped++;
+      }
+
       const body = {
         discordId: message.author.id,
         messageId: message.id,
         text: String(message.content ?? ''),
         at: new Date(message.createdTimestamp || Date.now()).toISOString(),
       };
-      let data;
+      // Keep a text-only DM the bare four-field shape it always was.
+      if (atts.length) { body.attachments = willUpload.length; body.skipped = skipped; }
+
+      let res, data;
       try {
-        const res = await fetch(RELAY_INBOUND, {
+        res = await fetch(RELAY_INBOUND, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json', 'X-CO-Integration-Key': KEY },
           body: JSON.stringify(body),
@@ -72,11 +101,31 @@ export function setupWinboxRelay(client) {
       }
       // Contract part 2: DM `dm` word for word when it is a string; nothing when null.
       if (typeof data?.dm === 'string' && data.dm.length) await dmText(message.author, data.dm);
+
+      // Only after a 202 do the announced files upload, one raw-bytes POST each.
+      if (res.status === 202 && willUpload.length) {
+        for (let i = 0; i < willUpload.length; i++) {
+          const { a, ct } = willUpload[i];
+          try {
+            const bytes = await (await fetch(a.url, { signal: AbortSignal.timeout(30000) })).arrayBuffer();
+            await fetch(`${RELAY_BASE}/relay/winbox/attachment/${message.id}/${i + 1}`, {
+              method: 'POST',
+              headers: { 'Content-Type': ct, 'X-CO-Integration-Key': KEY },
+              body: Buffer.from(bytes),
+              signal: AbortSignal.timeout(30000),
+            });
+          } catch (e) {
+            // A file that fails to fetch or upload simply does not arrive; the relay
+            // tells the chat "n of m arrived" after its window. Nothing to re-DM.
+            console.warn(`[winbox-relay] attachment ${i + 1} upload failed:`, e?.message);
+          }
+        }
+      }
     } catch (e) {
       console.error('[winbox-relay] listener error:', e?.message);
     }
   });
-  console.log('[winbox-relay] listening (Hayden → CO Windows chat)');
+  console.log('[winbox-relay] listening (Hayden → CO Windows chat, with files)');
 }
 
 // ── Relay → person: the reply door the relay calls (contract part 3) ─────────
