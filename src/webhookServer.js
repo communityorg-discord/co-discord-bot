@@ -118,10 +118,12 @@ import * as idea from './commands/idea.js';
 import { handleButton as officeButton, enforceJoin as officeEnforceJoin, getOffice as officeGetOffice, getWaitingRoom as officeGetWaitingRoom, handleWaitingRoomJoin as officeHandleWRJoin, handleWaitingRoomLeave as officeHandleWRLeave } from './services/officeManager.js';
 import { logRoleAction } from './utils/logger.js';
 import { E } from './lib/emoji.js';
+import { mountWinboxRelayReplyDoor } from './services/winboxRelay.js';
 
 export function startWebhookServer(client, commands, getBragWeekKey) {
   const webhookApp = express();
   webhookApp.use(express.json());
+  mountWinboxRelayReplyDoor(webhookApp, client);   // relay → Hayden DM (contract part 3)
   
   // Multer in memory — used by the /webhook/dm-with-attachment endpoint.
   const uploadDmAttachment = multer({

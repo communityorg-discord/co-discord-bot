@@ -84,6 +84,7 @@ import { setupAdminAutoGrant } from './services/adminAutoGrant.js';
 import { setupAspireWebhook } from './services/aspireWebhook.js';
 import { setupSelfDestruct } from './services/selfDestruct.js';
 import { setupClaudeBridge } from './services/claudeBridge.js';
+import { setupWinboxRelay } from './services/winboxRelay.js';
 import { emitToLogsBot } from './services/logsBotClient.js';
 import { networkVerifyApi } from './utils/aspireInternal.js';
 import * as panicBotCmd from './commands/panic-bot.js';
@@ -200,6 +201,7 @@ setupDestructionWatcher(client);                          // event-driven, not a
 if (!CO_CRONS_DISABLED) setupAdminAutoGrant(client);    // periodic role sweep — a cron
 setupAspireWebhook(client);
 setupClaudeBridge(client);   // founders: reply "Claude …" to fix things from Discord
+setupWinboxRelay(client);    // Hayden (Windows manager): DM this bot → CO Windows chat
 setupUltimatumWatcher(client); // hourly reminder DMs + deadline kick for dm_ultimatums
 
 // Module-scope tracking sets — shared by the 'ready' handler that
