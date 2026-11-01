@@ -2,6 +2,16 @@
 // (gemini-3-pro-image — renders text correctly). Writes the PNG to argv[2].
 // Token passed in env VERTEX_TOKEN. Matches the USGRP | Government seal style.
 import { writeFileSync } from 'node:fs';
+import { aiEnabled, AI_OFF_MESSAGE } from '../../aspire-shared/aiModels.js';
+
+// AI is switched off across this estate (1 Nov 2026), paid image models
+// included. This script is kept rather than deleted — it is the record of how
+// the logo was made and the prompt that made it — but it refuses to run, and
+// exits NON-ZERO so nothing reads a clean exit as "the logo was generated".
+if (!aiEnabled()) {
+    console.error(AI_OFF_MESSAGE);
+    process.exit(1);
+}
 
 const PROJ = 'gen-lang-client-0856010463';
 const TOKEN = process.env.VERTEX_TOKEN;

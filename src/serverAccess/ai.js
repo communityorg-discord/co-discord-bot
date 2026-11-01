@@ -1,14 +1,22 @@
-// DeepSeek-backed natural-language parser for /access. Turns a staffer's plain
-// message ("I need an invite to the Treasury for a few days", "I need an
-// extension", "what am I in?") into a structured intent the command executes.
-import { deepseekModel } from '../../../aspire-shared/aiModels.js';
-const API_KEY = process.env.DEEPSEEK_API_KEY;
-const BASE_URL = process.env.DEEPSEEK_BASE_URL || 'https://api.deepseek.com';
-const MODEL = deepseekModel();
+// Natural-language parser for /access. Turns a staffer's plain message ("I need
+// an invite to the Treasury for a few days", "I need an extension", "what am I
+// in?") into a structured intent the command executes.
+//
+// AI IS SWITCHED OFF (see aspire-shared/aiModels.js), and the DeepSeek provider
+// this used was removed with it on 1 Nov 2026. `chat` refuses before it opens a
+// connection, and parseAccessIntent already treats an unparseable answer as
+// { action: 'unknown' } — which is the command's existing path for "I could not
+// work out what you meant", so /access still works, it just stops guessing from
+// free text and asks the member to pick.
+import { aiEnabled, aiOffError, minimaxBaseUrl, minimaxModel } from '../../../aspire-shared/aiModels.js';
+const API_KEY = process.env.MINIMAX_API_KEY;
+const BASE_URL = minimaxBaseUrl();
+const MODEL = minimaxModel();
 
 async function chat(system, user, max_tokens = 400) {
-    if (!API_KEY) throw new Error('DEEPSEEK_API_KEY not configured');
-    const r = await fetch(`${BASE_URL}/v1/chat/completions`, {
+    if (!aiEnabled()) throw aiOffError();
+    if (!API_KEY) throw aiOffError();
+    const r = await fetch(`${BASE_URL}/chat/completions`, {
         method: 'POST',
         signal: AbortSignal.timeout(30000),
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${API_KEY}` },
@@ -19,7 +27,7 @@ async function chat(system, user, max_tokens = 400) {
             max_tokens, temperature: 0.1,
         }),
     });
-    if (!r.ok) throw new Error(`deepseek ${r.status}`);
+    if (!r.ok) throw new Error(`model provider ${r.status}`);
     const j = await r.json();
     return j?.choices?.[0]?.message?.content || '{}';
 }
