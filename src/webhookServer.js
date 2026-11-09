@@ -481,6 +481,28 @@ export function startWebhookServer(client, commands, getBragWeekKey) {
   // public channels for handover continuity. Roles are the access lever.
   // "Manageable" = bot has higher hoisted role; protected (server-owner,
   // integration-managed) roles are skipped silently. Reports per-guild.
+  // POST /webhook/voice-together — are all these people in ONE voice channel
+  // right now? Read only, from the gateway's voice state cache (GuildVoiceStates
+  // intent). Used by the Security portal's credential handover, which asks
+  // whether the recipient is sat in a VC with both founders before revealing.
+  // Body: { discord_ids: [id, ...] } (2 to 10). Header: x-bot-secret.
+  // Answers { ok, together, channel: {guild_id, channel_id, name} | null }.
+  webhookApp.post('/webhook/voice-together', (req, res) => {
+    if (!verifyBotSecret(req, res)) return;
+    const ids = Array.isArray(req.body?.discord_ids) ? [...new Set(req.body.discord_ids.map(String))] : [];
+    if (ids.length < 2 || ids.length > 10 || !ids.every(id => /^[0-9]{17,20}$/.test(id))) {
+      return res.status(400).json({ ok: false, reason: 'bad_discord_ids' });
+    }
+    for (const [, guild] of client.guilds.cache) {
+      const channels = new Set(ids.map(id => guild.voiceStates.cache.get(id)?.channelId || null));
+      if (channels.size === 1 && !channels.has(null)) {
+        const channelId = [...channels][0];
+        return res.json({ ok: true, together: true, channel: { guild_id: guild.id, channel_id: channelId, name: guild.channels.cache.get(channelId)?.name || null } });
+      }
+    }
+    res.json({ ok: true, together: false, channel: null });
+  });
+
   webhookApp.post('/webhook/offboarding-remove-roles', async (req, res) => {
     if (!verifyBotSecret(req, res)) return;
     const { discord_id, reason } = req.body || {};
