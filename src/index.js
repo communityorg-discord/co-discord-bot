@@ -4,7 +4,41 @@ import multer from 'multer';
 import { Client, GatewayIntentBits, Collection, REST, Routes, StringSelectMenuBuilder, ActionRowBuilder, ButtonBuilder, ButtonStyle, EmbedBuilder, Partials, AuditLogEvent, DMChannel } from 'discord.js';
 import { E } from './lib/emoji.js';
 import { config } from 'dotenv';
-import { COMMAND_LOG_CHANNEL_ID, MESSAGE_DELETE_LOG_CHANNEL_ID, MESSAGE_EDIT_LOG_CHANNEL_ID, FULL_MESSAGE_LOGS_CHANNEL_ID, IS_USGRP, ACTIVE_NETWORK, CO_ONLY_COMMANDS, EXEMPT_GUILD_IDS } from './config.js';
+import { COMMAND_LOG_CHANNEL_ID, MESSAGE_DELETE_LOG_CHANNEL_ID, MESSAGE_EDIT_LOG_CHANNEL_ID, FULL_MESSAGE_LOGS_CHANNEL_ID, IS_USGRP, ACTIVE_NETWORK, CO_ONLY_COMMANDS, EXEMPT_GUILD_IDS, NETWORK_SERVER_IDS, STAFF_HQ_ID, networkForGuild } from './config.js';
+import { isPaused, PAUSED_TEXT, logSkip, runWith, currentStore, installDmGate, makeUsgrpGuildTest } from '../../aspire-shared/usgrpPause.js';
+
+// ── USGRP pause (founder instruction, 30 Nov 2026) ───────────────────────
+// This bot runs USGRP's network and moderation surface AND carries CO work
+// (the onboarding portal's DM doors, suspensions, leave, directives, GDPR,
+// founder security alerts). Only the USGRP half stops, without deleting code,
+// while aspire-shared/runtime/usgrp-pause.json says so:
+//   - slash commands and "." commands used in a USGRP server answer
+//     "This is paused." (in CO servers and DMs they keep running);
+//   - the USGRP-network buttons, menus and modals below answer the same;
+//   - DMs raised by events in USGRP servers, and by the USGRP scheduled jobs,
+//     are skipped and logged by the DM gate.
+// Every HTTP door in webhookServer.js keeps running: they are CO's.
+// Each item is switched back on by its key (see aspire-shared/usgrpPause.js).
+const isUsgrpGuild = makeUsgrpGuildTest({ ids: [...NETWORK_SERVER_IDS, STAFF_HQ_ID].filter(Boolean), networkForGuild });
+// Kept everywhere: the emergency stop is a founder security tool.
+const KEPT_COMMANDS = new Set(['panic-bot']);
+// USGRP-network components. The first set is USGRP wherever it is clicked
+// (several live in DMs); the second is generic tooling, paused only in USGRP
+// servers. Any other component (CO onboarding, cases, directives, shop,
+// verification, the Claude bridge Stop button...) keeps running.
+const USGRP_COMPONENTS_ANYWHERE = ['acc:', 'nettrial_', 'nettransfer_', 'netverify_', 'ult:', 'tos_agree', 'loa:', 'loa_modal'];
+const USGRP_COMPONENTS_IN_USGRP_SERVERS = ['automod_', 'office_', 'officep:', 'logspanel_', 'orglogs_', 'privatelogs_', 'ticket_', 'ticketopts_', 'cohelp:', 'copanel:'];
+function usgrpInteractionKey(interaction) {
+  const inUsgrp = isUsgrpGuild(interaction.guild || interaction.guildId);
+  if (interaction.isChatInputCommand?.() || interaction.isContextMenuCommand?.() || interaction.isAutocomplete?.()) {
+    if (!inUsgrp || KEPT_COMMANDS.has(interaction.commandName)) return null;
+    return `utilities:command:${interaction.commandName}`;
+  }
+  const id = String(interaction.customId || '');
+  const hit = USGRP_COMPONENTS_ANYWHERE.find((p) => id.startsWith(p))
+    || (inUsgrp ? USGRP_COMPONENTS_IN_USGRP_SERVERS.find((p) => id.startsWith(p)) : null);
+  return hit ? `utilities:component:${hit.replace(/[:_]+$/, '')}` : null;
+}
 import { getLogChannel, getGlobalLogChannel, getLogChannelsForEvent, logAtlasBotAction, logMessageEvent, isDmRelay, getActiveUltimatums, getUltimatum, setUltimatumStatus, setUltimatumNextReminder } from './utils/botDb.js';
 import { sendToWatchedUsers, logEvent } from './utils/logger.js';
 import { getUserByDiscordId } from './db.js';
@@ -191,7 +225,14 @@ client.commands = new Collection();
       const gid = gidOf(args[0]) || gidOf(args[1]);
       if (gid && EXEMPT_GUILD_IDS.has(gid)) return;
     } catch { /* the guard must never break real events */ }
-    return handler(...args);
+    // USGRP pause: an event in a USGRP server runs with that server's key, so
+    // a DM it raises is stopped by the DM gate. Anywhere else, no key: kept.
+    let usgrpKey = null;
+    try {
+      const g = args[0]?.guild || args[1]?.guild || gidOf(args[0]) || gidOf(args[1]);
+      if (isUsgrpGuild(g)) usgrpKey = `utilities:event:${event}`;
+    } catch { /* the guard must never break real events */ }
+    return runWith({ usgrpKey }, () => handler(...args));
   });
 }
 
@@ -330,6 +371,10 @@ try {
   // A missing audit log must never stop the bot booting.
   console.warn('[dm-log] not installed:', e.message);
 }
+// USGRP pause DM gate, installed after the DM log so it is the OUTER wrapper.
+// No default key on this bot: a DM with no USGRP context (the CO HTTP doors,
+// DMs to the bot, startup timers) is kept.
+installDmGate({ bot: 'co-discord-bot', DMChannel });
 
 client.once('clientReady', async () => {
   console.log(`[CO Bot] Logged in as ${client.user.tag}`);
@@ -850,7 +895,8 @@ client.once('clientReady', async () => {
 
   // USGRP network server-access crons (daily mandatory reminders, expiry kicks +
   // extension prompts, leave-watch re-invites, weekly #fsa-operations report).
-  try { startAccessCrons(client); } catch (e) { console.error('[access crons]', e.message); }
+  // Run inside a USGRP key so every DM these jobs raise is stopped while paused.
+  try { runWith({ usgrpKey: 'utilities:cron:server-access' }, () => startAccessCrons(client)); } catch (e) { console.error('[access crons]', e.message); }
 
   // ========== ACTIVITY POINTS SYNC (replaces BRAG sync) ==========
   const ACTIVITY_LOG_CH = '1487643487460659280';
@@ -2041,6 +2087,19 @@ const cmdChannelOffenses = new Map();            // userId → { count, lastWarn
 
 client.on('interactionCreate', async interaction => {
   try {
+  // USGRP pause: answer and stop before anything else runs.
+  {
+    const pauseKey = usgrpInteractionKey(interaction);
+    if (pauseKey && isPaused(pauseKey)) {
+      logSkip('interaction', pauseKey, { user: interaction.user?.id, guild: interaction.guildId || 'DM' });
+      if (interaction.isAutocomplete?.()) { await interaction.respond([]).catch(() => {}); return; }
+      await interaction.reply({ content: PAUSED_TEXT, flags: 64 }).catch(() => {});
+      return;
+    }
+    // Kept (CO, or a founder tool) or resumed: it may DM as itself.
+    const st = currentStore();
+    if (st) { st.usgrpKey = pauseKey || null; if (!pauseKey) st.co = 'kept-interaction'; }
+  }
   console.log('[Interaction]', interaction.type, interaction.isChatInputCommand() ? interaction.commandName : '');
   // /office panel — all its buttons, select menus and modals carry 'officep:'.
   if (interaction.customId?.startsWith('officep:')) {
@@ -3177,7 +3236,8 @@ async function processUltimatums(client) {
   finally { _ultimatumBusy = false; }
 }
 function setupUltimatumWatcher(client) {
-  const tick = () => processUltimatums(client).catch(e => console.error('[ultimatum]', e.message));
+  // USGRP Network Staff ultimatums: their DMs stop while USGRP is paused.
+  const tick = () => runWith({ usgrpKey: 'utilities:cron:ultimatum' }, () => processUltimatums(client)).catch(e => console.error('[ultimatum]', e.message));
   setInterval(tick, 60_000);
   setTimeout(tick, 5_000); // first pass shortly after startup
 }

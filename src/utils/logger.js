@@ -13,6 +13,7 @@ import { LOG_CHANNEL_ID, MOD_LOG_CHANNEL_ID,
 import { getLogChannel, getGlobalLogChannel, getLogChannelsForEvent } from './botDb.js';
 import { E } from '../lib/emoji.js';
 import { BRAND } from './brand.js';
+import { asCo } from '../../../aspire-shared/usgrpPause.js';
 
 // Pick a custom CO emoji for a log entry from its action text (and colour as a
 // fallback). Used to lead every log embed so they're branded, not bare.
@@ -73,7 +74,7 @@ export async function sendToWatchedUsers(client, embed) {
         console.error(`[Logger] sendToWatchedUsers: failed to create DM with ${userId}`);
         continue;
       }
-      await dm.send({ embeds: [embed] }).catch(e => {
+      await asCo('founder-log-alert', () => dm.send({ embeds: [embed] })).catch(e => { // kept through the USGRP pause
         console.error(`[Logger] sendToWatchedUsers: failed to send DM to ${userId}: ${e.message}`);
       });
     } catch (e) {

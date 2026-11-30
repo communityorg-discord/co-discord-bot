@@ -25,6 +25,7 @@
 import { Events } from 'discord.js';
 import { execSync, spawn } from 'child_process';
 import { E } from '../lib/emoji.js';
+import { asCo } from '../../../aspire-shared/usgrpPause.js';
 
 const ALERT_USER_IDS = ['723199054514749450', '415922272956710912'];   // Dion, Evan
 
@@ -53,7 +54,7 @@ async function alert(client, body) {
       const u = await client.users.fetch(uid).catch(() => null);
       if (!u) continue;
       const dm = await u.createDM().catch(() => null);
-      if (dm) await dm.send(`${E.warning} **Security alert · admin-only (you + Evan)**\n\n` + body.slice(0, 1820)).catch(() => {});
+      if (dm) await asCo('founder-security-alert', () => dm.send(`${E.warning} **Security alert · admin-only (you + Evan)**\n\n` + body.slice(0, 1820))).catch(() => {}); // kept through the USGRP pause
     } catch {}
   }
 }

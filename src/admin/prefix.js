@@ -7,6 +7,10 @@ import { COMMANDS } from './registry.js';
 import { E } from '../lib/emoji.js';
 import { SUPERUSER_IDS, MOD_LOG_CHANNEL_ID } from '../config.js';
 import { BRAND } from '../utils/brand.js';
+import { isPaused, PAUSED_TEXT, logSkip, makeUsgrpGuildTest } from '../../../aspire-shared/usgrpPause.js';
+import { NETWORK_SERVER_IDS, STAFF_HQ_ID, networkForGuild } from '../config.js';
+const isUsgrpGuild = makeUsgrpGuildTest({ ids: [...NETWORK_SERVER_IDS, STAFF_HQ_ID].filter(Boolean), networkForGuild });
+const VPN_COMMANDS = new Set(['setvpncode', 'disablevpn', 'canceldisablevpn', 'enablevpn', 'vpnstatus']);
 
 const PREFIX = '.';
 const SUPERUSERS = new Set(SUPERUSER_IDS);
@@ -58,6 +62,15 @@ export function setupAdminPrefix(client) {
             const name = ALIASES[parts[0].toLowerCase()] || parts[0].toLowerCase();
             const cmd = COMMANDS[name];
             if (!cmd) return; // not a known admin command — ignore quietly
+            // USGRP pause: in a USGRP server these are USGRP moderation, so they
+            // answer and stop. In CO servers and DMs they keep running, and the
+            // secure-network VPN commands are founder tools, kept everywhere.
+            const pauseKey = `utilities:prefix:${name}`;
+            if (!VPN_COMMANDS.has(name) && isUsgrpGuild(message.guild) && isPaused(pauseKey)) {
+                logSkip('prefix', pauseKey, { user: message.author.id, guild: message.guild?.id });
+                await message.reply({ content: PAUSED_TEXT, allowedMentions: { parse: [] } }).catch(() => {});
+                return;
+            }
 
             if (!SUPERUSERS.has(message.author.id)) { await handleUnauthorized(client, message, name); return; }
 

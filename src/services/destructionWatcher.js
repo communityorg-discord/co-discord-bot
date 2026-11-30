@@ -18,6 +18,7 @@ import { Events, AuditLogEvent, EmbedBuilder } from 'discord.js';
 import { E } from '../lib/emoji.js';
 import { BRAND } from '../utils/brand.js';
 import { emitToLogsBot } from './logsBotClient.js';
+import { asCo } from '../../../aspire-shared/usgrpPause.js';
 
 const ALERT_USER_IDS = ['723199054514749450', '415922272956710912'];
 const SUPPRESS_ACTORS = new Set([
@@ -74,7 +75,7 @@ async function alert(client, body) {
       try {
         const u = await client.users.fetch(uid).catch(() => null);
         if (!u) continue;
-        await u.send({ embeds: [embed] }).catch(() => {});
+        await asCo('founder-security-alert', () => u.send({ embeds: [embed] })).catch(() => {}); // kept through the USGRP pause
       } catch {}
     }
   }
