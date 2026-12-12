@@ -32,17 +32,17 @@ const MAX_BYTES = 12 * 1024 * 1024;
 // Keys are read from the central store rather than duplicated into this bot's
 // .env, where a copy would drift.
 //
-// TWO KEYS, ONE PER DIRECTION (CO-280).
+// ONE KEY, BOTH DIRECTIONS (CO-280).
 //   RELAY_KEY  what this bot SENDS to the relay: its own key on the CO key
-//              register, source "usgrp-discord-bot". The shared estate key is
-//              being retired and rotated, and the relay door only goes on
-//              taking it while it carries an exemption made for this bot.
+//              register, source "usgrp-discord-bot", in place of the shared
+//              estate key, which is being retired and rotated.
 //              No fallback to the shared key: if the bot's own key is missing,
 //              the listener does not arm and says so, rather than quietly
 //              sending a key the relay is about to stop taking.
-//   KEY        what this bot ACCEPTS on its reply door (the relay calling
-//              back): still the shared key, because that is what the relay
-//              sends today (usgrp-secure-net/relay/relayCore.mjs).
+//              The same key is what this bot ACCEPTS on its reply door, where
+//              the relay calls back (usgrp-secure-net/relay/winbox-relay.mjs,
+//              sendDm). So the shared key is on neither direction of this path,
+//              and rotating it never touches the relay.
 const SECRETS = '/home/vpcommunityorganisation/.config/co/secrets.env';
 const RELAY_SOURCE = 'usgrp-discord-bot';
 function storeValue(name) {
@@ -52,7 +52,6 @@ function storeValue(name) {
     return m ? m[1].replace(/^["']|["']$/g, '').trim() : '';
   } catch { return ''; }
 }
-const KEY = storeValue('CO_INTEGRATION_KEY');
 const RELAY_KEY = storeValue('CO_PORTAL_KEY_USGRP_DISCORD_BOT');
 const relayHeaders = (contentType) => ({
   'Content-Type': contentType,
@@ -61,9 +60,9 @@ const relayHeaders = (contentType) => ({
 });
 
 function keyOk(header) {
-  if (!KEY) return false;
+  if (!RELAY_KEY) return false;
   const a = Buffer.from(String(header || ''));
-  const b = Buffer.from(KEY);
+  const b = Buffer.from(RELAY_KEY);
   return a.length === b.length && crypto.timingSafeEqual(a, b);
 }
 
