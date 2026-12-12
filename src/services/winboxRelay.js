@@ -29,17 +29,36 @@ const TYPE_BY_EXT = {
 const MAX_FILES = 6;
 const MAX_BYTES = 12 * 1024 * 1024;
 
-// CO_INTEGRATION_KEY is the shared estate key. Read it from the central store
-// rather than duplicating it into this bot's .env, where a copy would drift.
-function integrationKey() {
-  if (process.env.CO_INTEGRATION_KEY) return process.env.CO_INTEGRATION_KEY.trim();
+// Keys are read from the central store rather than duplicated into this bot's
+// .env, where a copy would drift.
+//
+// TWO KEYS, ONE PER DIRECTION (CO-280).
+//   RELAY_KEY  what this bot SENDS to the relay: its own key on the CO key
+//              register, source "usgrp-discord-bot". The shared estate key is
+//              being retired and rotated, and the relay door only goes on
+//              taking it while it carries an exemption made for this bot.
+//              No fallback to the shared key: if the bot's own key is missing,
+//              the listener does not arm and says so, rather than quietly
+//              sending a key the relay is about to stop taking.
+//   KEY        what this bot ACCEPTS on its reply door (the relay calling
+//              back): still the shared key, because that is what the relay
+//              sends today (usgrp-secure-net/relay/relayCore.mjs).
+const SECRETS = '/home/vpcommunityorganisation/.config/co/secrets.env';
+const RELAY_SOURCE = 'usgrp-discord-bot';
+function storeValue(name) {
+  if (process.env[name]) return process.env[name].trim();
   try {
-    const m = readFileSync('/home/vpcommunityorganisation/.config/co/secrets.env', 'utf8')
-      .match(/^CO_INTEGRATION_KEY=(.*)$/m);
+    const m = readFileSync(SECRETS, 'utf8').match(new RegExp(`^${name}=(.*)$`, 'm'));
     return m ? m[1].replace(/^["']|["']$/g, '').trim() : '';
   } catch { return ''; }
 }
-const KEY = integrationKey();
+const KEY = storeValue('CO_INTEGRATION_KEY');
+const RELAY_KEY = storeValue('CO_PORTAL_KEY_USGRP_DISCORD_BOT');
+const relayHeaders = (contentType) => ({
+  'Content-Type': contentType,
+  'X-CO-Integration-Key': RELAY_KEY,
+  'X-CO-Source': RELAY_SOURCE,
+});
 
 function keyOk(header) {
   if (!KEY) return false;
@@ -57,7 +76,7 @@ async function dmText(user, text) {
 
 // ── Person → relay: forward Hayden's DMs, relay the answer word for word ──────
 export function setupWinboxRelay(client) {
-  if (!KEY) { console.warn('[winbox-relay] CO_INTEGRATION_KEY not found; listener NOT armed'); return; }
+  if (!RELAY_KEY) { console.warn('[winbox-relay] CO_PORTAL_KEY_USGRP_DISCORD_BOT not found; listener NOT armed'); return; }
   client.on('messageCreate', async (message) => {
     try {
       if (message.author?.bot) return;
@@ -90,7 +109,7 @@ export function setupWinboxRelay(client) {
       try {
         res = await fetch(RELAY_INBOUND, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json', 'X-CO-Integration-Key': KEY },
+          headers: relayHeaders('application/json'),
           body: JSON.stringify(body),
           signal: AbortSignal.timeout(10000),
         });
@@ -110,7 +129,7 @@ export function setupWinboxRelay(client) {
             const bytes = await (await fetch(a.url, { signal: AbortSignal.timeout(30000) })).arrayBuffer();
             await fetch(`${RELAY_BASE}/relay/winbox/attachment/${message.id}/${i + 1}`, {
               method: 'POST',
-              headers: { 'Content-Type': ct, 'X-CO-Integration-Key': KEY },
+              headers: relayHeaders(ct),
               body: Buffer.from(bytes),
               signal: AbortSignal.timeout(30000),
             });
